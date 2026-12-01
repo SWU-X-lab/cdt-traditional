@@ -250,9 +250,11 @@ document.getElementById('start-btn').addEventListener('click', async () => {
     p.debugMode = subGroupValue === '0';
 
     if (p.debugMode) {
-        runtimeNumBlocks = 1;
-        runtimeNumTrials = 5;
-        runtimeBreakLength = 0;
+        // 调试模式：不跑练习，8 试次分 2 组、每组 4 试次；4 试次后显示与正式实验
+        // 相同的 block 间休息与正确率，倒计时未结束也可按 SPACE 跳过。
+        runtimeNumBlocks = 2;
+        runtimeNumTrials = 4;
+        runtimeBreakLength = prefs.breakLength;
         p.subjectID = '1111';   // 字符串，与正式编号同类型，文件名拼接结果一致
         p.rndSeed = 1111;
         if (subjectIDInput) subjectIDInput.value = '1111';
@@ -357,14 +359,17 @@ window.addEventListener('keydown', (e) => {
         e.preventDefault();
         // 续做（resumeStartBlock > 1）：被试已在首次做过练习，跳过直接进正式，
         // 从上次完成的下一组继续；否则正常走练习 → 正式流程。
-        if (resumeStartBlock > 1) startFormal();
+        // 调试组跳过练习直接进正式流程；续做组沿用既有跳过逻辑。
+        if (p.debugMode || resumeStartBlock > 1) startFormal();
         else startPractice();
     } else if (experimentPhase === 'practice_end' && (e.code === 'Space' || e.key === ' ')) {
         e.preventDefault();
         startFormal();
     } else if (experimentPhase === 'break_countdown' || experimentPhase === 'break_wait') {
-        // 休息阶段：强制倒计时期间按 SPACE 无效；倒计时结束后按 SPACE 进入下一组
-        if (experimentPhase === 'break_wait' && (e.code === 'Space' || e.key === ' ')) {
+        // 正式组：强制倒计时期间按 SPACE 无效，结束后按 SPACE 进入下一组；
+        // 调试组：倒计时未结束也允许按 SPACE 跳过，便于快速走通完整流程。
+        if ((e.code === 'Space' || e.key === ' ') &&
+            (experimentPhase === 'break_wait' || p.debugMode)) {
             e.preventDefault();
             nextBlock();
         }
@@ -789,6 +794,25 @@ function buildFormalTrials() {
     return trials;
 }
 
+// 调试模式试次计划：8 试次 = 2 组 × 4 试次；每组内 2 set size × 2 change 各 1 次，
+// 全场每种实验条件 2 trial，change/no-change 各半、SS4/SS6 各半。
+// 使用专属随机流，保证与练习是否执行无关、同一被试可复现。
+function buildDebugTrials() {
+    seedRandom(p.rndSeed + 7919);
+    const trials = [];
+    for (let block = 0; block < 2; block++) {
+        const cell = [];
+        for (let ss of prefs.setSizes) {
+            for (let ch of prefs.change) {
+                cell.push({ setSize: ss, studyDuration: prefs.studyDurations[0], change: ch });
+            }
+        }
+        shuffleArray(cell);
+        trials.push(...cell);
+    }
+    return trials;
+}
+
 // 生成后自检：总数、各条件计数、change/no-change 对半、block 结构都必须符合设计。
 function verifyFormalTrials(trials) {
     const expectedTotal = prefs.setSizes.length * prefs.studyDurations.length * prefs.nEachCondition;
@@ -847,8 +871,9 @@ function verifyFormalTrials(trials) {
 let resumeStartBlock = 1;
 
 function startFormal() {
-    allFormalTrials = buildFormalTrials();
-    verifyFormalTrials(allFormalTrials);
+    allFormalTrials = p.debugMode ? buildDebugTrials() : buildFormalTrials();
+    // 调试计划只有 8 试次，不适用正式实验的 80 试次自检。
+    if (!p.debugMode) verifyFormalTrials(allFormalTrials);
 
     // 续做：跳过练习、从上次完成后的下一组开始；否则正常从第 1 组开始。
     currentBlock = Math.min(resumeStartBlock, runtimeNumBlocks);
